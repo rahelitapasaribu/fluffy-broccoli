@@ -1,0 +1,4 @@
+,Pred_Negatif,Pred_Netral,Pred_Positif
+True_Negatif,479,4,6
+True_Netral,6,462,51
+True_Positif,6,33,453
