@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analisis Sentimen Komentar YouTube — IndoBERT</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Navbar -->
+  <header class="bg-gradient-to-r from-blue-700 to-blue-600 text-white shadow-sm sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-white/15 backdrop-blur border border-white/25 text-white flex items-center justify-center font-bold shadow-sm">
+          IB
+        </div>
+        <div>
+          <h1 class="text-base font-bold text-white leading-tight">IndoBERT Sentiment Analyzer</h1>
+          <p class="text-xs text-blue-100">Klasifikasi Sentimen Komentar Media Sosial YouTube</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        {% if model_ready %}
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white/15 text-white border border-white/25">
+          <span class="w-2 h-2 rounded-full bg-emerald-300 animate-pulse"></span>
+          Model Aktif (IndoBERT-base)
+        </span>
+        {% else %}
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-400/20 text-amber-100 border border-amber-300/30">
+          <span class="w-2 h-2 rounded-full bg-amber-300"></span>
+          Menunggu model/indobert_sentiment.pt
+        </span>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <div class="bg-white border-b border-slate-200 shadow-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex gap-6">
+      <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-btn py-3.5 text-sm font-semibold border-b-2 border-blue-600 text-blue-600 transition">
+        Dashboard
+      </button>
+      <button onclick="switchTab('single')" id="tab-single" class="tab-btn py-3.5 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-blue-600 transition">
+        Analisis Komentar Tunggal
+      </button>
+      <button onclick="switchTab('batch')" id="tab-batch" class="tab-btn py-3.5 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-blue-600 transition">
+        Analisis Batch (CSV / Excel)
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full">
+
+    <!-- ==================== TAB 1: DASHBOARD ==================== -->
+    <section id="panel-dashboard" class="space-y-6">
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white p-5 rounded-2xl border border-blue-100 shadow-sm">
+          <p class="text-xs font-semibold text-blue-600 uppercase tracking-wider">Total Dataset Kurasi</p>
+          <p class="text-2xl font-bold text-slate-900 mt-1">10.000 <span class="text-sm font-normal text-slate-500">komentar</span></p>
+          <p class="text-xs text-slate-500 mt-2">8.500 Dev (5-Fold CV) • 1.500 Test</p>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-blue-100 shadow-sm">
+          <p class="text-xs font-semibold text-blue-600 uppercase tracking-wider">Test Accuracy (IndoBERT-base)</p>
+          <p class="text-2xl font-bold text-blue-600 mt-1">92,93%</p>
+          <p class="text-xs text-emerald-600 font-medium mt-2">+2,46% unggul atas IndoBERTweet</p>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-blue-100 shadow-sm">
+          <p class="text-xs font-semibold text-blue-600 uppercase tracking-wider">Test Macro F1-Score</p>
+          <p class="text-2xl font-bold text-blue-600 mt-1">0,9298</p>
+          <p class="text-xs text-slate-500 mt-2">OOF 5-Fold Macro F1: 0,9175</p>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-blue-100 shadow-sm">
+          <p class="text-xs font-semibold text-blue-600 uppercase tracking-wider">Kamus Normalisasi Slang</p>
+          <p class="text-2xl font-bold text-slate-900 mt-1">4.196 <span class="text-sm font-normal text-slate-500">entri</span></p>
+          <p class="text-xs text-slate-500 mt-2">NFKC + Demojize + Kamus Alay</p>
+        </div>
+      </div>
+
+      <!-- Charts Row -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 class="text-sm font-bold text-slate-900 mb-1">Distribusi Dataset (10.000 Data)</h3>
+          <p class="text-xs text-slate-500 mb-4">Proporsi seimbang 3 kelas sentimen hasil konsensus</p>
+          <div class="h-60 flex items-center justify-center">
+            <canvas id="datasetChart"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm lg:col-span-2">
+          <h3 class="text-sm font-bold text-slate-900 mb-1">Perbandingan Performa Model (Test Set 1.500)</h3>
+          <p class="text-xs text-slate-500 mb-4">IndoBERT-base vs IndoBERTweet berdasarkan F1-Score per kelas & keseluruhan</p>
+          <div class="h-60">
+            <canvas id="modelCompareChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Classification Report Table -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-6 py-4 bg-blue-50/50 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Laporan Evaluasi Model Utama (IndoBERT-base — Test Set 1.500)</h3>
+            <p class="text-xs text-slate-500">Arsitektur: Weighted Pooling 4 Layer Terakhir + Mean-Max Pooling</p>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-6 py-3">Kelas Sentimen</th>
+                <th class="px-6 py-3">Precision</th>
+                <th class="px-6 py-3">Recall</th>
+                <th class="px-6 py-3">F1-Score</th>
+                <th class="px-6 py-3">Support</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              {% for row in eval_data.models.indobert_base.report %}
+              <tr class="hover:bg-blue-50/30 transition">
+                <td class="px-6 py-3.5 font-semibold">
+                  <span class="px-2.5 py-1 rounded-md text-xs
+                    {% if row.label == 'Positif' %}bg-emerald-50 text-emerald-700
+                    {% elif row.label == 'Negatif' %}bg-rose-50 text-rose-700
+                    {% else %}bg-blue-50 text-blue-700{% endif %}">
+                    {{ row.label }}
+                  </span>
+                </td>
+                <td class="px-6 py-3.5 font-mono">{{ "%.4f"|format(row.precision) }}</td>
+                <td class="px-6 py-3.5 font-mono">{{ "%.4f"|format(row.recall) }}</td>
+                <td class="px-6 py-3.5 font-mono font-semibold text-blue-600">{{ "%.4f"|format(row.f1) }}</td>
+                <td class="px-6 py-3.5 text-slate-500">{{ row.support }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SINGLE PREDICTION ==================== -->
+    <section id="panel-single" class="hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Input Form -->
+        <div class="lg:col-span-7 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Uji Prediksi Komentar YouTube</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Masukkan komentar beserta konteks video (opsional) sesuai skema pasangan kalimat IndoBERT.</p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Teks Komentar <span class="text-rose-500">*</span></label>
+            <textarea id="single-comment" rows="4" placeholder="Contoh: Penjelasannya daging banget bang, gampang dipahami buat pemula!"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1.5">Judul Video (Konteks Opsional)</label>
+              <input type="text" id="single-title" placeholder="Contoh: Tutorial Belajar Python Dasar"
+                class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1.5">Komentar Induk (Jika Balasan)</label>
+              <input type="text" id="single-parent" placeholder="Kosongkan jika komentar utama"
+                class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+
+          <div class="pt-2 flex items-center gap-3">
+            <button onclick="predictSingle()" id="btn-single"
+              class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition">
+              Analisis Sentimen
+            </button>
+            <button onclick="fillExample()" type="button"
+              class="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-xl transition">
+              Isi Contoh
+            </button>
+          </div>
+          <p id="single-error" class="text-xs text-rose-600 hidden"></p>
+        </div>
+
+        <!-- Output Card -->
+        <div class="lg:col-span-5 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+          <div id="single-placeholder" class="h-full flex flex-col items-center justify-center text-center py-12 text-slate-400">
+            <p class="text-sm font-medium text-slate-500">Belum ada hasil analisis</p>
+            <p class="text-xs mt-1">Hasil klasifikasi, probabilitas kelas, dan output preprocessing akan tampil di sini.</p>
+          </div>
+
+          <div id="single-result" class="hidden space-y-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <p class="text-xs text-slate-500">Prediksi Sentimen</p>
+                <span id="res-badge" class="inline-block mt-1 px-3.5 py-1 rounded-lg text-base font-bold"></span>
+              </div>
+              <div class="text-right">
+                <p class="text-xs text-slate-500">Tingkat Keyakinan</p>
+                <p id="res-conf" class="text-2xl font-bold text-blue-600 mt-0.5"></p>
+              </div>
+            </div>
+
+            <!-- Probabilities -->
+            <div class="space-y-3">
+              <p class="text-xs font-semibold text-slate-700">Distribusi Probabilitas Softmax</p>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <span class="font-medium text-emerald-700">Positif</span>
+                  <span id="prob-pos-txt" class="font-mono">0%</span>
+                </div>
+                <div class="w-full bg-slate-100 rounded-full h-2">
+                  <div id="prob-pos-bar" class="bg-emerald-500 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <span class="font-medium text-blue-700">Netral</span>
+                  <span id="prob-neu-txt" class="font-mono">0%</span>
+                </div>
+                <div class="w-full bg-slate-100 rounded-full h-2">
+                  <div id="prob-neu-bar" class="bg-blue-500 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <span class="font-medium text-rose-700">Negatif</span>
+                  <span id="prob-neg-txt" class="font-mono">0%</span>
+                </div>
+                <div class="w-full bg-slate-100 rounded-full h-2">
+                  <div id="prob-neg-bar" class="bg-rose-500 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Preprocessing Debug Box -->
+            <div class="bg-blue-50/50 p-3.5 rounded-xl border border-blue-100 space-y-2 text-xs">
+              <div>
+                <span class="font-semibold text-slate-700">Hasil Preprocessing (Clean + Slang):</span>
+                <p id="res-cleaned" class="text-slate-800 mt-0.5 font-mono break-words"></p>
+              </div>
+              <div>
+                <span class="font-semibold text-slate-700">Segmen Konteks (Segment B):</span>
+                <p id="res-ctx" class="text-slate-600 mt-0.5 font-mono break-words"></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: BATCH PREDICTION ==================== -->
+    <section id="panel-batch" class="hidden space-y-6">
+      <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Analisis Batch File CSV / Excel</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Upload file dataset dengan kolom <code class="bg-blue-50 px-1.5 py-0.5 rounded text-blue-600 font-semibold">comment</code> (maksimal 1.000 baris per proses).</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <input type="file" id="batch-file" accept=".csv,.xlsx,.xls"
+              class="text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
+            <button onclick="predictBatch()" id="btn-batch"
+              class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-sm transition">
+              Proses File
+            </button>
+          </div>
+        </div>
+        <p id="batch-error" class="text-xs text-rose-600 mt-3 hidden"></p>
+      </div>
+
+      <!-- Batch Result Area -->
+      <div id="batch-result" class="hidden space-y-6">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200">
+            <p class="text-xs text-slate-500">Total Diproses</p>
+            <p id="b-total" class="text-xl font-bold text-slate-900 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200">
+            <p class="text-xs text-emerald-600 font-medium">Positif</p>
+            <p id="b-pos" class="text-xl font-bold text-emerald-700 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200">
+            <p class="text-xs text-blue-600 font-medium">Netral</p>
+            <p id="b-neu" class="text-xl font-bold text-blue-700 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200">
+            <p class="text-xs text-rose-600 font-medium">Negatif</p>
+            <p id="b-neg" class="text-xl font-bold text-rose-700 mt-1">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-6 py-4 bg-blue-50/50 border-b border-slate-200 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-900">Pratinjau Hasil Prediksi (50 Baris Pertama)</h3>
+            <button onclick="downloadCSV()"
+              class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition">
+              Download Hasil (.CSV)
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Komentar Asli</th>
+                  <th class="px-4 py-3">Hasil Preprocessing</th>
+                  <th class="px-4 py-3">Sentimen</th>
+                  <th class="px-4 py-3">Confidence</th>
+                </tr>
+              </thead>
+              <tbody id="batch-tbody" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer Tugas Akhir -->
+  <footer class="bg-white border-t border-slate-200 mt-12">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 text-center space-y-1.5">
+      <p class="text-xs font-bold tracking-wide text-blue-700 uppercase">
+        SENTIMENT ANALYSIS TERHADAP KOMENTAR MEDIA SOSIAL YOUTUBE MENGGUNAKAN FINE-TUNED INDOBERT
+      </p>
+      <p class="text-xs font-medium text-slate-600">
+        Tugas Akhir • <span class="font-semibold text-slate-800">Rahelita Pasaribu</span> • NIM. <span class="font-mono font-semibold text-slate-800">2308561113</span>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    let latestCSV = "";
+
+    function switchTab(tab) {
+      ["dashboard", "single", "batch"].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab);
+        const btn = document.getElementById(`tab-${t}`);
+        if (t === tab) {
+          btn.classList.add("border-blue-600", "text-blue-600", "font-semibold");
+          btn.classList.remove("border-transparent", "text-slate-500", "font-medium");
+        } else {
+          btn.classList.remove("border-blue-600", "text-blue-600", "font-semibold");
+          btn.classList.add("border-transparent", "text-slate-500", "font-medium");
+        }
+      });
+    }
+
+    // Charts di Dashboard
+    new Chart(document.getElementById("datasetChart"), {
+      type: "doughnut",
+      data: {
+        labels: ["Negatif (3.334)", "Netral (3.333)", "Positif (3.333)"],
+        datasets: [{
+          data: [3334, 3333, 3333],
+          backgroundColor: ["#f43f5e", "#3b82f6", "#10b981"],
+          borderWidth: 0
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+    });
+
+    new Chart(document.getElementById("modelCompareChart"), {
+      type: "bar",
+      data: {
+        labels: ["Accuracy", "Macro F1", "F1 Negatif", "F1 Netral", "F1 Positif"],
+        datasets: [
+          {
+            label: "IndoBERT-base",
+            data: [92.93, 92.98, 97.76, 90.77, 90.42],
+            backgroundColor: "#2563eb",
+            borderRadius: 6
+          },
+          {
+            label: "IndoBERTweet",
+            data: [90.47, 90.50, 94.81, 89.13, 87.56],
+            backgroundColor: "#93c5fd",
+            borderRadius: 6
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { y: { min: 80, max: 100 } },
+        plugins: { legend: { position: "bottom" } }
+      }
+    });
+
+    function fillExample() {
+      document.getElementById("single-comment").value = "gk nyangka penjelasannya sejelas ini bang, makasih bgt ilmunya 🔥";
+      document.getElementById("single-title").value = "Belajar Deep Learning Bahasa Indonesia";
+      document.getElementById("single-parent").value = "";
+    }
+
+    async function predictSingle() {
+      const comment = document.getElementById("single-comment").value.trim();
+      const video_title = document.getElementById("single-title").value.trim();
+      const parent_comment = document.getElementById("single-parent").value.trim();
+      const errEl = document.getElementById("single-error");
+      const btn = document.getElementById("btn-single");
+
+      errEl.classList.add("hidden");
+      if (!comment) {
+        errEl.textContent = "Silakan masukkan teks komentar terlebih dahulu.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Menganalisis...";
+
+      try {
+        const res = await fetch("/api/predict-single", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ comment, video_title, parent_comment, is_reply: Boolean(parent_comment) })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Terjadi kesalahan");
+
+        document.getElementById("single-placeholder").classList.add("hidden");
+        document.getElementById("single-result").classList.remove("hidden");
+
+        const badge = document.getElementById("res-badge");
+        badge.textContent = data.sentiment;
+        badge.className = "inline-block mt-1 px-3.5 py-1 rounded-lg text-base font-bold " + (
+          data.sentiment === "Positif" ? "bg-emerald-50 text-emerald-700" :
+          data.sentiment === "Negatif" ? "bg-rose-50 text-rose-700" : "bg-blue-50 text-blue-700"
+        );
+
+        document.getElementById("res-conf").textContent = data.confidence + "%";
+        document.getElementById("prob-pos-txt").textContent = data.probabilities.Positif + "%";
+        document.getElementById("prob-pos-bar").style.width = data.probabilities.Positif + "%";
+        document.getElementById("prob-neu-txt").textContent = data.probabilities.Netral + "%";
+        document.getElementById("prob-neu-bar").style.width = data.probabilities.Netral + "%";
+        document.getElementById("prob-neg-txt").textContent = data.probabilities.Negatif + "%";
+        document.getElementById("prob-neg-bar").style.width = data.probabilities.Negatif + "%";
+
+        document.getElementById("res-cleaned").textContent = data.cleaned_text || "-";
+        document.getElementById("res-ctx").textContent = data.context_used;
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Analisis Sentimen";
+      }
+    }
+
+    async function predictBatch() {
+      const fileInput = document.getElementById("batch-file");
+      const errEl = document.getElementById("batch-error");
+      const btn = document.getElementById("btn-batch");
+
+      errEl.classList.add("hidden");
+      if (!fileInput.files.length) {
+        errEl.textContent = "Pilih file .csv atau .xlsx terlebih dahulu.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+
+      btn.disabled = true;
+      btn.textContent = "Memproses...";
+
+      try {
+        const res = await fetch("/api/predict-batch", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Gagal memproses file");
+
+        latestCSV = data.csv_data;
+        document.getElementById("batch-result").classList.remove("hidden");
+        document.getElementById("b-total").textContent = data.summary.total;
+        document.getElementById("b-pos").textContent = data.summary.Positif;
+        document.getElementById("b-neu").textContent = data.summary.Netral;
+        document.getElementById("b-neg").textContent = data.summary.Negatif;
+
+        const tbody = document.getElementById("batch-tbody");
+        tbody.innerHTML = data.preview.map(r => {
+          const cls = r.sentiment === "Positif" ? "bg-emerald-50 text-emerald-700" :
+                      r.sentiment === "Negatif" ? "bg-rose-50 text-rose-700" : "bg-blue-50 text-blue-700";
+          return `
+            <tr class="hover:bg-blue-50/30 transition">
+              <td class="px-4 py-3 text-slate-800 max-w-xs truncate">${r.comment}</td>
+              <td class="px-4 py-3 text-slate-500 font-mono max-w-xs truncate">${r.cleaned_text}</td>
+              <td class="px-4 py-3"><span class="px-2 py-0.5 rounded font-semibold ${cls}">${r.sentiment}</span></td>
+              <td class="px-4 py-3 font-mono">${r.confidence}%</td>
+            </tr>
+          `;
+        }).join("");
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Proses File";
+      }
+    }
+
+    function downloadCSV() {
+      if (!latestCSV) return;
+      const blob = new Blob([latestCSV], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "hasil_sentimen_indobert.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
