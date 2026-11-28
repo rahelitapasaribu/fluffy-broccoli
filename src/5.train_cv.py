@@ -1,9 +1,10 @@
 """
 Skrip utama pelatihan dan evaluasi 5-Fold Cross-Validation untuk fine-tuning IndoBERT
 pada dataset dev_8500.csv dan pengujian pada test_1500.csv.
-Mencakup normalisasi Unicode NFKC, konversi emoji, kamus alay eksternal,
-weighted pooling 4 layer terakhir, layer-wise LR decay, dan auto-resume per fold.
+Mencakup pencarian path file otomatis, normalisasi Unicode NFKC, konversi emoji,
+kamus alay eksternal, weighted pooling 4 layer terakhir, dan layer-wise LR decay.
 """
+
 import os
 import re
 import gc
@@ -30,7 +31,6 @@ except Exception:
     pass
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
-ROOT = os.environ.get("TA_ROOT", ".")
 LABELS = ["Negatif", "Netral", "Positif"]
 L2I = {l: i for i, l in enumerate(LABELS)}
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
@@ -39,9 +39,9 @@ USE_AMP = DEV == "cuda"
 p = argparse.ArgumentParser()
 p.add_argument("--model", default="indolem/indobertweet-base-uncased")
 p.add_argument("--tag", default="indobertweet_v1")
-p.add_argument("--data_dir", default=f"{ROOT}/data/processed")
-p.add_argument("--slang_file", default=f"{ROOT}/data/raw/kamusalay.csv")
-p.add_argument("--out_root", default=f"{ROOT}/results")
+p.add_argument("--data_dir", default="data/processed")
+p.add_argument("--slang_file", default="data/raw/kamusalay.csv")
+p.add_argument("--out_root", default="results")
 p.add_argument("--seed", type=int, default=2026)
 p.add_argument("--fold_seed", type=int, default=2026)
 p.add_argument("--folds", type=int, default=5)
@@ -73,7 +73,39 @@ def seed_all(s):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(s)
 
+
 seed_all(a.seed)
+
+
+def find_file(filename, preferred_path=""):
+    """
+    Mencari lokasi file di path utama, folder processed/raw lokal,
+    /kaggle/working, hingga /kaggle/input secara otomatis.
+    """
+    if preferred_path and os.path.exists(preferred_path):
+        return preferred_path
+    quick_dirs = [
+        a.data_dir,
+        "data/processed",
+        "data/raw",
+        "/kaggle/working/processed",
+        "/kaggle/working/fluffy-broccoli/data/processed",
+        "/kaggle/working/fluffy-broccoli/data/raw",
+        "/kaggle/working",
+    ]
+    for d in quick_dirs:
+        if not d:
+            continue
+        cand = os.path.join(d, filename)
+        if os.path.exists(cand):
+            return cand
+    for root_dir in ("/kaggle/input", "/kaggle/working"):
+        if os.path.exists(root_dir):
+            for r, _, files in os.walk(root_dir):
+                if filename in files:
+                    return os.path.join(r, filename)
+    return ""
+
 
 """
 Pemuatan kamus alay eksternal dan fungsi pembersihan teks (NFKC + Emoji + Slang).
@@ -81,11 +113,13 @@ Pemuatan kamus alay eksternal dan fungsi pembersihan teks (NFKC + Emoji + Slang)
 SAFE_TWO_LETTER = {"yg", "dg", "ga", "gk", "tp", "jd", "lg", "sm", "sy", "dr", "kr", "bl"}
 KEEP_AS_IS = {"wkwk", "wkwkwk", "haha", "hehe", "huhu", "anjir", "njir"}
 
+
 def load_slang_dict(csv_path):
-    if not csv_path or not os.path.exists(csv_path):
-        print(f"Info: kamus alay tidak ditemukan di '{csv_path}', lanjut tanpa kamus eksternal.")
+    resolved = find_file("kamusalay.csv", csv_path)
+    if not resolved:
+        print("Info: kamusalay.csv tidak ditemukan, lanjut tanpa kamus eksternal.")
         return {}
-    df_slang = pd.read_csv(csv_path).dropna()
+    df_slang = pd.read_csv(resolved).dropna()
     slang_col, formal_col = df_slang.columns[0], df_slang.columns[1]
     slang_map = {}
     for raw, norm in zip(df_slang[slang_col], df_slang[formal_col]):
@@ -96,10 +130,12 @@ def load_slang_dict(csv_path):
         if len(k) <= 2 and k not in SAFE_TWO_LETTER:
             continue
         slang_map[k] = v
-    print(f"Kamus alay dimuat: {len(slang_map):,} entri dari {csv_path}")
+    print(f"Kamus alay dimuat: {len(slang_map):,} entri dari {resolved}")
     return slang_map
 
+
 SLANG_MAP = load_slang_dict(a.slang_file)
+
 
 def normalize_token(tok, slang_map):
     if not slang_map:
@@ -110,6 +146,7 @@ def normalize_token(tok, slang_map):
     prefix, core, suffix = match.groups()
     replaced = slang_map.get(core.lower(), core)
     return f"{prefix}{replaced}{suffix}"
+
 
 def clean_text(x):
     if pd.isna(x):
@@ -124,11 +161,18 @@ def clean_text(x):
     tokens = [normalize_token(t, SLANG_MAP) for t in x.split()]
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
 
+
 """
 Pemuatan dataset dev_8500.csv & test_1500.csv serta tokenisasi pasangan (komentar, konteks).
 """
-dev = pd.read_csv(f"{a.data_dir}/dev_8500.csv")
-te = pd.read_csv(f"{a.data_dir}/test_1500.csv")
+dev_path = find_file("dev_8500.csv", os.path.join(a.data_dir, "dev_8500.csv"))
+te_path = find_file("test_1500.csv", os.path.join(a.data_dir, "test_1500.csv"))
+if not dev_path or not te_path:
+    raise FileNotFoundError(f"Dataset tidak ditemukan (dev={dev_path!r}, test={te_path!r}).")
+print(f"Dataset dimuat: dev={dev_path} | test={te_path}")
+
+dev = pd.read_csv(dev_path)
+te = pd.read_csv(te_path)
 if a.smoke:
     dev = dev.sample(n=240, random_state=1).reset_index(drop=True)
     te = te.sample(n=60, random_state=1).reset_index(drop=True)
@@ -171,6 +215,7 @@ def batchify(seqs, idx):
         ids[r, :len(s)] = torch.tensor(s)
         att[r, :len(s)] = 1
     return ids, att
+
 
 """
 Arsitektur model klasifikasi dengan weighted pooling 4 layer terakhir + mean-max pooling.
@@ -223,6 +268,7 @@ def param_groups(model):
 def ac():
     return torch.autocast(device_type=DEV, dtype=torch.float16, enabled=USE_AMP)
 
+
 @torch.no_grad()
 def predict(model, seqs):
     model.eval()
@@ -236,11 +282,13 @@ def predict(model, seqs):
         out[idx] = lg.float().cpu().numpy()
     return out
 
+
 def swa_update(avg, model, n):
     for k, v in model.state_dict().items():
         if v.dtype.is_floating_point:
             v = v.detach().float().cpu()
             avg[k] = v if k not in avg else avg[k] + (v - avg[k]) / (n + 1)
+
 
 def run_fold(k, tr_idx, va_idx):
     seed_all(a.seed + k)
@@ -304,6 +352,7 @@ def run_fold(k, tr_idx, va_idx):
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     return best
+
 
 """
 Eksekusi 5-Fold Stratified Cross-Validation dan penyimpanan hasil evaluasi.
