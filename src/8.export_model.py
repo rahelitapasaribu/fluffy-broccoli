@@ -1,3 +1,4 @@
+
 import os, json, math, random, unicodedata, html, re, emoji
 import numpy as np
 import pandas as pd
@@ -79,7 +80,7 @@ class IndoBERTSentimentModel(nn.Module):
         return self.head(self.drop(z)).float()
 
 # 3. Latih pada Seluruh dev_8500 & Simpan ke /kaggle/working/indobert_sentiment.pt
-dev = pd.read_csv("data/processed/dev_8500.csv")
+dev = pd.read_csv("processed/dev_8500.csv")
 y = dev["label_programmatic"].map(L2I).values.astype(int)
 tok = AutoTokenizer.from_pretrained(MODEL_NAME)
 PAD = tok.pad_token_id
