@@ -25,19 +25,6 @@ EVALUATION_DATA = {
                 {"label": "Netral", "precision": 0.9259, "recall": 0.8902, "f1": 0.9077, "support": 519},
                 {"label": "Positif", "precision": 0.8882, "recall": 0.9207, "f1": 0.9042, "support": 492},
             ]
-        },
-        "indobertweet": {
-            "name": "IndoBERTweet (indolem/indobertweet-base-uncased)",
-            "oof_acc": 89.60,
-            "oof_f1": 89.56,
-            "test_acc": 90.47,
-            "test_f1": 90.50,
-            "per_class_f1": {"Negatif": 94.81, "Netral": 89.13, "Positif": 87.56},
-            "report": [
-                {"label": "Negatif", "precision": 0.9433, "recall": 0.9530, "f1": 0.9481, "support": 489},
-                {"label": "Netral", "precision": 0.9148, "recall": 0.8690, "f1": 0.8913, "support": 519},
-                {"label": "Positif", "precision": 0.8577, "recall": 0.8943, "f1": 0.8756, "support": 492},
-            ]
         }
     }
 }
