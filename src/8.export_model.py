@@ -1,3 +1,4 @@
+
 import os, json, math, random, unicodedata, html, re, emoji
 import numpy as np
 import pandas as pd
@@ -79,7 +80,7 @@ class IndoBERTSentimentModel(nn.Module):
         return self.head(self.drop(z)).float()
 
 # 3. Latih pada Seluruh dev_8500 & Simpan ke /kaggle/working/indobert_sentiment.pt
-dev = pd.read_csv("data/processed/dev_8500.csv")
+dev = pd.read_csv("processed/dev_8500.csv")
 y = dev["label_programmatic"].map(L2I).values.astype(int)
 tok = AutoTokenizer.from_pretrained(MODEL_NAME)
 PAD = tok.pad_token_id
@@ -89,7 +90,31 @@ C = [ctx(r) for r in dev.to_dict("records")]
 seqs = tok(T, C, truncation="only_second", max_length=256)["input_ids"]
 
 model = IndoBERTSentimentModel(MODEL_NAME).to(DEV)
-opt = torch.optim.AdamW(model.parameters(), lr=3e-5, weight_decay=0.03)
+
+def param_groups(model, enc_lr=3e-5, head_lr=1.2e-4, layer_decay=0.92, wd=0.03):
+    nl = model.enc.config.num_hidden_layers
+    groups = {}
+    nd = ("bias", "LayerNorm.weight", "LayerNorm.bias", "norm.weight")
+    for n, q in model.named_parameters():
+        if not q.requires_grad:
+            continue
+        if n.startswith("enc."):
+            if ".encoder.layer." in n:
+                d = int(n.split(".encoder.layer.")[1].split(".")[0])
+                sc = layer_decay ** (nl - 1 - d)
+            elif "embeddings" in n:
+                sc = layer_decay ** nl
+            else:
+                sc = 1.0
+            lr = enc_lr * sc
+        else:
+            lr = head_lr
+        w = 0.0 if any(k in n for k in nd) else wd
+        groups.setdefault((lr, w), []).append(q)
+    return [dict(params=v, lr=k[0], weight_decay=k[1]) for k, v in groups.items()]
+
+opt = torch.optim.AdamW(param_groups(model), betas=(0.9, 0.98), eps=1e-6)
+
 bs = 32
 spe = math.ceil(len(seqs) / bs)
 total_steps = int(spe * 3.5) # Optimal epoch dari hasil CV (3.48)
@@ -113,6 +138,8 @@ for ep in range(4):
             lg = model(ids.to(DEV), att.to(DEV))
         loss = F.cross_entropy(lg.float(), torch.tensor(y[idx]).to(DEV), label_smoothing=0.05)
         scaler.scale(loss).backward()
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         scaler.step(opt); scaler.update(); opt.zero_grad(set_to_none=True); sch.step()
         step += 1
     print(f"Epoch {ep+1} selesai (step {step}/{total_steps})")
